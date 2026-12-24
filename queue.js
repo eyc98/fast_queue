@@ -2,6 +2,7 @@ const $ = id => document.getElementById(id);
 const send = m => chrome.runtime.sendMessage(m);
 const LABEL = { queued: 'Waiting', opening: 'Opening page', downloading: 'Downloading', done: 'Done', failed: 'Failed' };
 const size = b => { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (b >= 1000 && i < 4) { b /= 1000; i++; } return `${b.toFixed(i > 1 ? 1 : 0)} ${u[i]}`; };
+$('sites').textContent = 'Works with ' + new Intl.ListFormat('en').format(Object.values(SITES).map(s => s.label)) + '.';
 const rows = new Map(), samples = new Map();
 let state = { jobs: [] };
 
@@ -56,7 +57,7 @@ async function render() {
   for (const j of jobs) {
     let li = rows.get(j.id);
     if (!li) { rows.set(j.id, li = makeRow(j)); $('list').append(li); }
-    li.className = `${j.status}${j.attention ? ' help' : ''}`;
+    li.className = `${j.status}${j.attention || j.held ? ' help' : ''}`;
     const a = li.querySelector('.name');
     a.textContent = j.name || j.id;
     a.href = j.url;
@@ -70,10 +71,10 @@ async function render() {
         if (old) speed = Math.max(0, (d.bytesReceived - old.b) / ((now - old.t) / 1000));
         samples.set(d.id, { t: now, b: d.bytesReceived, speed });
       }
-      text = d.paused ? 'Paused in Chrome' : [`${size(d.bytesReceived)}${d.totalBytes > 0 ? ` of ${size(d.totalBytes)}` : ''}`, speed ? `${size(speed)}/s` : ''].filter(Boolean).join(', ');
+      if (!j.held) text = d.paused ? 'Paused in Chrome' : [`${size(d.bytesReceived)}${d.totalBytes > 0 ? ` of ${size(d.totalBytes)}` : ''}`, speed ? `${size(speed)}/s` : ''].filter(Boolean).join(', ');
       if (d.totalBytes > 0) bar.value = d.bytesReceived / d.totalBytes; else bar.removeAttribute('value');
     }
-    li.querySelector('.state').textContent = text;
+    li.querySelector('.state').textContent = `${SITES[j.site]?.label || 'FuckingFast'}: ${text}`;
     li.querySelector('button').hidden = j.status !== 'failed';
   }
   const n = s => jobs.filter(j => j.status === s).length;

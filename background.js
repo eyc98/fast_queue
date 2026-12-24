@@ -1,21 +1,32 @@
-const DEFAULTS = { jobs: [], paused: true, limit: 3, folder: '', current: null, workerTab: null, workerWindow: null };
+importScripts('links.js');
+
+const DEFAULTS = { jobs: [], cooldown: {}, paused: true, limit: 3, folder: '', current: null, workerTab: null, workerWindow: null };
 const MAX_TRIES = 5;
 let S = null;
 const ready = (async () => {
   S = { ...DEFAULTS, ...(await chrome.storage.local.get('state')).state };
+  // Lists saved by version 1 only had one site.
+  for (const j of S.jobs.filter(x => !x.site)) {
+    if (S.current === j.id) S.current = `fuckingfast:${j.id}`;
+    Object.assign(j, { site: 'fuckingfast', id: `fuckingfast:${j.id}` });
+  }
 })();
 
 const save = () => { badge(); return chrome.storage.local.set({ state: S }); };
 const job = id => S.jobs.find(j => j.id === id);
-const isHost = h => h === 'fuckingfast.co' || h.endsWith('.fuckingfast.co');
-const parse = u => { try { return new URL(u); } catch { return null; } };
-const onSite = u => { const p = parse(u); return !!p && isHost(p.hostname); };
-const isFileUrl = u => onSite(u) && parse(u).pathname.startsWith('/dl/');
-const isOurs = d => [d.finalUrl, d.url].some(isFileUrl) || onSite(d.referrer || '');
+// Addresses the helper tab opened, so a file on an unfamiliar server is still recognised.
+const opened = new Set(), ads = new Set();
+const remember = (set, url) => { set.add(url); if (set.size > 200) set.delete(set.values().next().value); };
+function isOurs(d) {
+  const urls = [d.finalUrl, d.url].filter(Boolean);
+  if (urls.some(isFileUrl)) return true;
+  if (urls.some(u => ads.has(u))) return false;
+  return urls.some(u => siteOf(u) || opened.has(u)) || !!siteOf(d.referrer || '');
+}
 
 function badge() {
   const left = S.jobs.filter(j => !['done', 'failed'].includes(j.status)).length;
-  const help = S.jobs.some(j => j.attention);
+  const help = S.jobs.some(j => j.attention || j.held);
   chrome.action.setBadgeText({ text: help ? '!' : left ? String(left) : '' });
   chrome.action.setBadgeBackgroundColor({ color: help ? '#b45309' : '#1f6f54' });
 }
@@ -32,17 +43,26 @@ async function pump() {
 
 async function step() {
   if (S.current) return;
-  const next = S.jobs.find(j => j.status === 'queued');
-  if (!next) return closeWorker();
-  const active = S.jobs.filter(j => j.status === 'downloading').length;
-  if (S.paused || active >= S.limit) return parkWorker();
+  const queued = S.jobs.filter(j => j.status === 'queued');
+  if (!queued.length) return closeWorker();
+  const next = queued.find(j => !(S.cooldown[j.site] > Date.now()));
+  const active = S.jobs.filter(j => j.status === 'downloading' && !j.held).length;
+  if (!next || S.paused || active >= S.limit) return parkWorker();
   S.current = next.id;
   Object.assign(next, { status: 'opening', note: '', attention: false, since: Date.now(), asked: false });
   await save();
   await openWorker(next.url);
 }
 
+// Chrome blocks tabs opened by a scripted click, and some sites open the file that way.
+// Allowed only for the site in use, and undone when the queue stops. Ad tabs are still closed.
+async function allowPopups(site) {
+  await chrome.contentSettings.popups.clear({});
+  if (site) await chrome.contentSettings.popups.set({ primaryPattern: `https://*.${SITES[site].host}/*`, setting: 'allow' });
+}
+
 async function openWorker(url) {
+  await allowPopups(siteOf(url));
   if (S.workerTab !== null) {
     try {
       // Through about:blank, so a retry of the same #link is a real reload.
@@ -58,9 +78,11 @@ async function openWorker(url) {
   await chrome.tabs.update(S.workerTab, { url });
 }
 async function parkWorker() {
+  await allowPopups(null);
   if (S.workerTab !== null) await chrome.tabs.update(S.workerTab, { url: 'about:blank' }).catch(() => {});
 }
 async function closeWorker() {
+  await allowPopups(null);
   const tab = S.workerTab;
   if (tab === null) return;
   S.workerTab = S.workerWindow = null;
@@ -69,7 +91,7 @@ async function closeWorker() {
 }
 
 function finish(j, status, note = '') {
-  Object.assign(j, { status, note, attention: false });
+  Object.assign(j, { status, note, attention: false, held: false });
   if (S.current === j.id) S.current = null;
 }
 async function retry(j, reason) {
@@ -82,6 +104,25 @@ async function retry(j, reason) {
   j.note = `${reason}. Trying again`;
   await save();
   setTimeout(() => { if (S.current === j.id) openWorker(j.url); }, 2000 * j.tries);
+}
+// The site asked for a break. Its other files wait too, while other sites carry on.
+async function limited(j, seconds) {
+  const wait = Math.min(6 * 3600, Math.max(60, Number(seconds) || 900));
+  const until = Date.now() + wait * 1000;
+  S.cooldown[j.site] = until;
+  const time = new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  finish(j, 'queued', `${SITES[j.site].label} limit reached. Trying again at ${time}`);
+  await save();
+  pump();
+}
+// A link that turned out to hold several files becomes one entry per file.
+async function expand(j, files) {
+  const kids = files.slice(0, 500).map(f => ({ id: `${j.site}:${f.id}`, site: j.site, name: f.name || '', url: f.url, pick: f.pick, from: j.id, status: 'queued', note: '' }))
+    .filter((k, i, all) => siteOf(k.url) === j.site && !job(k.id) && all.findIndex(x => x.id === k.id) === i);
+  S.jobs.splice(S.jobs.indexOf(j), 1, ...kids);
+  S.current = null;
+  await save();
+  pump();
 }
 async function attention(j, reason) {
   Object.assign(j, { attention: true, note: reason });
@@ -105,6 +146,7 @@ async function judge(tabId, url) {
   }
   blankPopups.delete(tabId);
   if (isFileUrl(url)) return; // the real file; Chrome closes this tab itself
+  remember(ads, url);
   await chrome.tabs.remove(tabId).catch(() => {});
 }
 chrome.webNavigation.onCreatedNavigationTarget.addListener(async d => {
@@ -119,21 +161,27 @@ chrome.webNavigation.onBeforeNavigate.addListener(async d => {
   if (d.frameId !== 0) return;
   await ready;
   if (blankPopups.has(d.tabId)) return judge(d.tabId, d.url);
-  // Some ads replace the page itself instead of opening a tab.
-  if (d.tabId === S.workerTab && S.current && /^https?:/.test(d.url) && !onSite(d.url)) {
-    retry(job(S.current), 'An ad replaced the page');
-  }
+  if (d.tabId === S.workerTab && /^https?:/.test(d.url)) remember(opened, d.url);
+});
+// Some ads replace the page itself instead of opening a tab. A file never gets this far:
+// it becomes a download before the page changes.
+chrome.webNavigation.onCommitted.addListener(async d => {
+  if (d.frameId !== 0 || !/^https?:/.test(d.url)) return;
+  await ready;
+  const j = S.current && job(S.current);
+  if (j && d.tabId === S.workerTab && siteOf(d.url) !== j.site) retry(j, 'An ad replaced the page');
 });
 chrome.webNavigation.onErrorOccurred.addListener(async d => {
   if (d.frameId !== 0 || d.error === 'net::ERR_ABORTED') return;
   await ready;
-  if (d.tabId === S.workerTab && S.current && onSite(d.url)) retry(job(S.current), 'Page did not load');
+  if (d.tabId === S.workerTab && S.current && siteOf(d.url)) retry(job(S.current), 'Page did not load');
 });
 chrome.tabs.onRemoved.addListener(async id => {
   await ready;
   blankPopups.delete(id);
   if (id !== S.workerTab) return;
   S.workerTab = S.workerWindow = null;
+  allowPopups(null);
   const j = S.current && job(S.current);
   if (j) {
     finish(j, 'queued', 'Helper window was closed');
@@ -143,12 +191,20 @@ chrome.tabs.onRemoved.addListener(async id => {
 });
 
 // ---- downloads ----
+// Chrome holds some file types until the person chooses Keep. That choice stays theirs,
+// so the file is flagged and stops counting towards the limit.
+const HELD = new Set(['file', 'url', 'content', 'uncommon', 'host', 'unwanted']);
+function flagHeld(j, danger) {
+  j.held = HELD.has(danger);
+  j.note = j.held ? 'Chrome is asking whether to keep this file. Open your downloads (Ctrl+J)' : '';
+}
 chrome.downloads.onCreated.addListener(async d => {
   await ready;
   if (!S.current || !isOurs(d)) return;
   const j = job(S.current);
   Object.assign(j, { downloadId: d.id, resumes: 0 });
   finish(j, 'downloading');
+  flagHeld(j, d.danger);
   await save();
   pump();
 });
@@ -166,6 +222,7 @@ chrome.downloads.onChanged.addListener(async c => {
   const j = S.jobs.find(x => x.downloadId === c.id);
   if (!j) return;
   if (c.filename?.current) j.name = c.filename.current.split(/[\\/]/).pop();
+  if (c.danger) flagHeld(j, c.danger.current);
   if (c.state?.current === 'complete') finish(j, 'done');
   else if (c.state?.current === 'interrupted') await interrupted(j);
   else if (c.state?.current === 'in_progress') Object.assign(j, { status: 'downloading', note: '' });
@@ -190,6 +247,7 @@ async function interrupted(j) {
 async function reconcile(restarted) {
   await ready;
   if (restarted) {
+    await allowPopups(null);
     S.workerTab = S.workerWindow = null;
     if (S.current && job(S.current)) finish(job(S.current), 'queued');
     S.current = null;
@@ -200,15 +258,15 @@ async function reconcile(restarted) {
     else if (!d || d.state === 'interrupted') await interrupted(j);
   }
   const cur = S.current && job(S.current);
-  if (cur && !cur.attention && Date.now() - cur.since > 90000) await attention(cur, 'Taking a while. Check the page');
+  if (cur && !cur.attention && Date.now() - cur.since > 120000) await attention(cur, 'Taking a while. Check the page');
   await save();
   pump();
 }
 chrome.runtime.onStartup.addListener(() => reconcile(true));
 chrome.runtime.onInstalled.addListener(() => {
   // Without this Chrome stops at the second file to ask about multiple downloads.
-  for (const primaryPattern of ['https://fuckingfast.co/*', 'https://*.fuckingfast.co/*']) {
-    chrome.contentSettings.automaticDownloads.set({ primaryPattern, setting: 'allow' });
+  for (const { host } of Object.values(SITES)) {
+    chrome.contentSettings.automaticDownloads.set({ primaryPattern: `https://*.${host}/*`, setting: 'allow' });
   }
   chrome.alarms.create('check', { periodInMinutes: 0.5 });
   reconcile(true);
@@ -222,19 +280,22 @@ async function handle(m, sender) {
   await ready;
   if (m.type.startsWith('page-')) {
     const j = S.current && job(S.current);
-    const work = !!j && sender.tab?.id === S.workerTab;
+    const work = !!j && sender.tab?.id === S.workerTab && siteOf(sender.url || '') === j.site;
     if (work && m.type === 'page-ready') { j.attention = false; j.note = 'Waiting for the page'; await save(); }
     if (work && m.type === 'page-click') { j.note = 'Pressing Download'; await save(); }
     if (work && m.type === 'page-attention') await attention(j, m.reason);
     if (work && m.type === 'page-retry') await retry(j, m.reason);
     if (work && m.type === 'page-dead') { finish(j, 'failed', m.reason); await save(); pump(); }
-    return { work };
+    if (work && m.type === 'page-open' && siteOf(m.url) === j.site && isFileUrl(m.url)) await chrome.tabs.update(S.workerTab, { url: m.url });
+    if (work && m.type === 'page-limit') await limited(j, m.seconds);
+    if (work && m.type === 'page-folder') await expand(j, m.files);
+    return { work, pick: work ? j.pick : undefined };
   }
   if (sender.tab && !sender.url?.startsWith(chrome.runtime.getURL(''))) return;
   const j = m.id && job(m.id);
   switch (m.type) {
     case 'add': {
-      const fresh = m.links.filter(l => !job(l.id));
+      const fresh = m.links.filter(l => !S.jobs.some(j => j.id === l.id || j.from === l.id));
       S.jobs.push(...fresh.map(l => ({ ...l, status: 'queued', note: '' })));
       S.paused = false;
       await save(); pump();
@@ -248,6 +309,7 @@ async function handle(m, sender) {
     case 'show': if (S.workerWindow !== null) await chrome.windows.update(S.workerWindow, { focused: true }).catch(() => {}); break;
     case 'retry':
       for (const x of j ? [j] : S.jobs.filter(x => x.status === 'failed')) Object.assign(x, { status: 'queued', note: '', tries: 0, downloadId: null });
+      S.cooldown = {};
       S.paused = false;
       break;
     case 'remove':
