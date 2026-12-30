@@ -52,7 +52,7 @@
     return first ? { click: first, gap: 4000 } : null;
   }
 
-  // Each returns what to do next: click, go, open, folder, progress, saved, ask, limit, retry or dead. Null means keep waiting.
+  // Each returns what to do next: click, go, open, folder, progress, saved, terms, ask, limit, retry or dead. Null means keep waiting.
   const STEPS = {
     fuckingfast() {
       const direct = $$('[hx-post*="/go"],[hx-get*="/go"],form[action*="/go"],.link-button').find(ready);
@@ -117,8 +117,10 @@
     wetransfer() {
       if (visible($$('input[type=password]')[0])) return { ask: 'This transfer needs a password' };
       const buttons = $$(BUTTONS).filter(ready);
-      // Agreeing to terms is the person's decision. WeTransfer remembers it afterwards.
-      if (buttons.some(b => /^i agree$/i.test(label(b)))) return { ask: "Read and accept WeTransfer's terms on the page to continue" };
+      // Agreeing to terms is the person's decision: they press Accept in the popup, or agreed
+      // beforehand in the settings. WeTransfer remembers it afterwards.
+      const agree = buttons.find(b => /^i agree$/i.test(label(b)));
+      if (agree) return { terms: agree };
       if ($$('h1,h2').some(h => /expired|deleted|no longer available|(can.?t|couldn.?t) find/i.test(h.textContent))) return { dead: 'This transfer has expired or was deleted' };
       const button = buttons.find(b => /^download all\b/i.test(label(b))) || buttons.find(b => /^download$/i.test(label(b)));
       return button ? { click: button, gap: 20000 } : null;
@@ -193,6 +195,13 @@
       nextClick = now + 1500;
       const go = await send('page-progress', { part: next.progress, name: next.name });
       if (go && !go.work) clearInterval(timer);
+      return;
+    }
+    if (next.terms) {
+      nextClick = now + 1500;
+      const go = await send('page-terms');
+      if (go && !go.work) return clearInterval(timer);
+      if (go?.accept) { asked = false; next.terms.click(); }
       return;
     }
     if (next.ask) { nextClick = now + 3000; return ask(next.ask); }

@@ -12,7 +12,7 @@ Only download files you have the right to. Not affiliated with any of the sites 
 | MediaFire | Files | Folder links are not supported |
 | Pixeldrain | Files and lists | Each file in a list becomes its own entry |
 | Gofile | Folders | Each file becomes its own entry. Subfolders are skipped |
-| WeTransfer | Transfers, including `we.tl` links | You accept WeTransfer's terms yourself the first time. Several files arrive as one zip |
+| WeTransfer | Transfers, including `we.tl` links | WeTransfer asks you to accept its terms the first time. Several files arrive as one zip |
 | MEGA | Files | Files over about 960 MB need you to press Download and choose where to save. For folders, you choose what to download on the page |
 | DataNodes | Files | Has a short wait and a robot check |
 | FileKeeper | Files | Has a short wait and sometimes a robot check |
@@ -46,6 +46,12 @@ WeTransfer and MEGA deliver files through their own page, so the helper window s
 - **Retry failed** puts failed files back in the queue.
 
 The list is saved, so it is still there after you restart Chrome.
+
+## When a file needs you
+
+A small window opens in front of the others and says what is needed, such as a robot check or a password. Press **Show page** to deal with it, or **Skip this file** to move on.
+
+For WeTransfer's terms, you can press **Accept and continue** there. If you tick **I agree to WeTransfer's terms** on the Queue tab, Fast Queue waits 60 seconds for you and then accepts them for you. It is off until you turn it on, so read the terms first. Robot checks, passwords and Chrome's questions about risky files are never answered for you.
 
 ## Running overnight
 
@@ -120,3 +126,4 @@ Your list, history and settings stay in your browser. That includes your links, 
 | `links.js` | Lists the supported sites and finds their links in pasted text |
 | `backup.js` | Copies files into your cloud folders |
 | `queue.html`, `queue.js` | The Fast Queue page |
+| `ask.html`, `ask.js` | The window that opens when a file needs you |

@@ -26,8 +26,8 @@ function count() {
 $('input').addEventListener('input', count);
 count();
 
-const settings = () => send({ type: 'settings', limit: $('limit').value, folder: $('folder').value, awake: $('awake').checked, notify: $('notify').checked });
-$('limit').onchange = $('folder').onchange = $('awake').onchange = $('notify').onchange = settings;
+const settings = () => send({ type: 'settings', limit: $('limit').value, folder: $('folder').value, awake: $('awake').checked, notify: $('notify').checked, agreed: $('agreed').checked });
+$('limit').onchange = $('folder').onchange = $('awake').onchange = $('notify').onchange = $('agreed').onchange = settings;
 $('add').onclick = async () => {
   await settings();
   const r = await send({ type: 'add', links: parseLinks($('input').value), name: $('name').value });
@@ -294,6 +294,7 @@ chrome.storage.local.get(['state', 'history', 'backup']).then(r => {
   $('folder').value = state.folder || '';
   $('awake').checked = !!state.awake;
   $('notify').checked = state.notify !== false;
+  $('agreed').checked = !!state.agreed;
   render(); renderHistory(); renderBackup(); work();
 });
 setInterval(() => { if (state.jobs.some(j => j.status === 'downloading')) render(); }, 1000);

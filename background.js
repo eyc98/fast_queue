@@ -1,6 +1,6 @@
 importScripts('links.js');
 
-const DEFAULTS = { jobs: [], cooldown: {}, paused: true, limit: 3, folder: '', awake: false, awakeUntil: 0, notify: true, tally: null, current: null, workerTab: null, workerWindow: null };
+const DEFAULTS = { jobs: [], cooldown: {}, paused: true, limit: 3, folder: '', awake: false, awakeUntil: 0, notify: true, agreed: false, askWindow: null, tally: null, current: null, workerTab: null, workerWindow: null };
 const MAX_TRIES = 5;
 const MAX_HISTORY = 1000;
 let S = null, H = null; // the queue, and the history (newest first)
@@ -42,7 +42,7 @@ function badge() {
 }
 
 // ---- running overnight, and notifications ----
-const AWAKE_HOURS = 12, SET_ASIDE_MS = 5 * 60000;
+const AWAKE_HOURS = 12, SET_ASIDE_MS = 5 * 60000, ACCEPT_MS = 60000;
 const clock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 function notify(id, title, message) {
@@ -56,7 +56,7 @@ function overnight() {
   const cur = S.current && job(S.current);
   const waiting = S.jobs.some(j => j.status === 'queued');
   const active = S.jobs.some(j => j.status === 'downloading' && !j.held);
-  const stuck = !!cur?.attention && !waiting; // only the person can move this on
+  const stuck = !!cur?.attention && !cur.acceptAt && !waiting; // only the person can move this on
   if (S.awake && Date.now() > S.awakeUntil) {
     S.awake = false;
     if (waiting || active || cur) notify('awake', 'Your computer can sleep again', `Fast Queue kept it awake for ${AWAKE_HOURS} hours. Your list is not finished yet.`);
@@ -136,7 +136,7 @@ async function step() {
   const active = S.jobs.filter(j => j.status === 'downloading' && !j.held).length;
   if (!next || S.paused || active >= S.limit) return parkWorker();
   S.current = next.id;
-  Object.assign(next, { status: 'opening', note: '', attention: false, since: Date.now(), asked: false, helpSince: 0 });
+  Object.assign(next, { status: 'opening', note: '', attention: false, since: Date.now(), asked: false, helpSince: 0, terms: false, accept: false, acceptAt: 0 });
   await save();
   await openWorker(next.url);
 }
@@ -229,9 +229,16 @@ async function attention(j, reason) {
   if (!j.asked) {
     j.asked = true;
     notify('help', 'A download needs you', `${j.name || SITES[j.site].label}: ${reason}`);
-    if (S.workerWindow !== null) chrome.windows.update(S.workerWindow, { focused: true }).catch(() => {});
+    await save();
+    await popup();
   }
   await save();
+}
+// A small window in front of the others that says what is needed. It closes itself.
+async function popup() {
+  if (S.askWindow !== null && await chrome.windows.update(S.askWindow, { focused: true, drawAttention: true }).catch(() => null)) return;
+  const w = await chrome.windows.create({ url: 'ask.html', type: 'popup', focused: true, width: 480, height: 420 });
+  S.askWindow = w.id;
 }
 
 // ---- ad tabs opened by the helper tab ----
@@ -390,6 +397,19 @@ async function handle(m, sender) {
     if (work && m.type === 'page-ready') { j.attention = false; j.note = 'Waiting for the page'; await save(); }
     if (work && m.type === 'page-click') { j.note = 'Pressing Download'; await save(); }
     if (work && m.type === 'page-attention') await attention(j, m.reason);
+    if (work && m.type === 'page-terms') {
+      if (!j.terms) {
+        j.terms = true;
+        // Only with the person's agreement given beforehand in the settings.
+        j.acceptAt = S.agreed ? Date.now() + ACCEPT_MS : 0;
+        await attention(j, `${SITES[j.site].label} asks you to accept its terms`);
+      }
+      if (j.accept || (S.agreed && j.acceptAt && Date.now() >= j.acceptAt)) {
+        Object.assign(j, { attention: false, terms: false, accept: false, acceptAt: 0, asked: false, note: 'Terms accepted' });
+        await save();
+        return { work, accept: true };
+      }
+    }
     if (work && m.type === 'page-retry') await retry(j, m.reason);
     if (work && m.type === 'page-dead') { finish(j, 'failed', m.reason); await save(); pump(); }
     if (work && m.type === 'page-open' && siteOf(m.url) === j.site && isFileUrl(m.url)) await chrome.tabs.update(S.workerTab, { url: m.url });
@@ -429,8 +449,13 @@ async function handle(m, sender) {
       S.limit = Math.min(10, Math.max(1, Number(m.limit) || 3));
       S.folder = cleanFolder(m.folder || '');
       S.notify = m.notify !== false;
+      S.agreed = !!m.agreed;
+      if (!S.agreed) for (const x of S.jobs) x.acceptAt = 0;
       if (!!m.awake !== S.awake) { S.awake = !!m.awake; startAwake(); }
       break;
+    case 'accept': if (j && j.terms) j.accept = true; break;
+    case 'hold': if (j) j.acceptAt = 0; break;
+    case 'skip': if (j && j.id === S.current) finish(j, 'failed', 'Skipped'); break;
     case 'pause': S.paused = !S.paused; startAwake(); break;
     case 'show': if (S.workerWindow !== null) await chrome.windows.update(S.workerWindow, { focused: true }).catch(() => {}); break;
     case 'retry':
