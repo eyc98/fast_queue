@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Fast Queue",
-  "version": "2.1.0",
+  "version": "2.3.0",
   "description": "Paste a list of file-sharing links, download them one after another, and keep a history of what you got.",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -9,7 +9,9 @@
     "storage",
     "webNavigation",
     "contentSettings",
-    "alarms"
+    "alarms",
+    "power",
+    "notifications"
   ],
   "host_permissions": [
     "https://*.fuckingfast.co/*",
@@ -17,7 +19,9 @@
     "https://*.pixeldrain.com/*",
     "https://*.gofile.io/*",
     "https://*.datanodes.to/*",
-    "https://*.filekeeper.net/*"
+    "https://*.filekeeper.net/*",
+    "https://*.wetransfer.com/*",
+    "https://mega.nz/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -36,7 +40,9 @@
         "https://datanodes.to/*",
         "https://www.datanodes.to/*",
         "https://filekeeper.net/*",
-        "https://www.filekeeper.net/*"
+        "https://www.filekeeper.net/*",
+        "https://*.wetransfer.com/*",
+        "https://mega.nz/*"
       ],
       "js": [
         "links.js",

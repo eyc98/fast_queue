@@ -91,6 +91,7 @@ async function runBackups(getPending, nameOf, onChange) {
       onChange();
       const result = { type: 'backup-result', batch: b.id, file: f.id, dest };
       try {
+        if (!f.path) throw new Error(`${SITES[f.site].label} saved this file itself, so Fast Queue can't find it`);
         const file = await locate(source, f.path);
         if (!file) throw new Error(`Not found in the "${source.name}" folder`);
         const sub = b.total > 1 ? b.dir || safeName(nameOf(b)) : '';

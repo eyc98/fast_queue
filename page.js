@@ -52,7 +52,7 @@
     return first ? { click: first, gap: 4000 } : null;
   }
 
-  // Each returns what to do next: click, go, open, folder, ask, limit, retry or dead. Null means keep waiting.
+  // Each returns what to do next: click, go, open, folder, progress, saved, ask, limit, retry or dead. Null means keep waiting.
   const STEPS = {
     fuckingfast() {
       const direct = $$('[hx-post*="/go"],[hx-get*="/go"],form[action*="/go"],.link-button').find(ready);
@@ -114,18 +114,46 @@
       if (!file) return { dead: 'File is no longer in the folder' };
       return ready(file.button) ? { click: file.button, gap: 15000 } : null;
     },
+    wetransfer() {
+      if (visible($$('input[type=password]')[0])) return { ask: 'This transfer needs a password' };
+      const buttons = $$(BUTTONS).filter(ready);
+      // Agreeing to terms is the person's decision. WeTransfer remembers it afterwards.
+      if (buttons.some(b => /^i agree$/i.test(label(b)))) return { ask: "Read and accept WeTransfer's terms on the page to continue" };
+      if ($$('h1,h2').some(h => /expired|deleted|no longer available|(can.?t|couldn.?t) find/i.test(h.textContent))) return { dead: 'This transfer has expired or was deleted' };
+      const button = buttons.find(b => /^download all\b/i.test(label(b))) || buttons.find(b => /^download$/i.test(label(b)));
+      return button ? { click: button, gap: 20000 } : null;
+    },
+    mega() {
+      const text = s => $$(s).filter(visible).map(e => e.textContent.trim()).find(Boolean) || '';
+      const name = text('.dl-header-container .filename') || text('.dl-widget-container .filename');
+      const status = $$('.dl-widget-container .status').find(visible), said = status?.textContent.trim() || '';
+      if (visible($('.limited-bandwidth-dialog')) || /transfer quota/i.test(said)) return { limit: 3600 };
+      if (/\bapp\b/i.test(said)) return { ask: 'MEGA is using its desktop app for this file. Remove it from this list if the app has it' };
+      if (status?.classList.contains('error')) return { retry: said || 'MEGA could not download the file' };
+      // Large files are written straight to disk by MEGA, so Chrome never reports them.
+      if (status?.classList.contains('complete')) return { saved: name };
+      if (status) return { progress: Number(said.match(/(\d+)\s*%/)?.[1] || 0), name };
+      if (visible($('.dl-access-box'))) return { dead: 'MEGA says this link is not available' };
+      if (location.pathname.startsWith('/folder/')) return { ask: 'Choose what to download on the MEGA page' };
+      const [, n, unit] = text('.dl-header-container .size').match(/([\d.,]+)\s*([KMGT]?)B/i) || [];
+      const mb = parseFloat((n || '0').replace(',', '.')) * ({ G: 1024, T: 1048576, M: 1 }[(unit || '').toUpperCase()] || 0);
+      if (mb >= 960) return { ask: 'This is a large MEGA file. Press Download on the page and choose where to save it' };
+      const button = $$('.dl-header-container button,.info-block button').find(b => ready(b) && !b.matches('.disabled,.loading') &&
+        (/^download$/i.test(label(b)) || b.querySelector('[class*="icon-arrow-down-circle"]')));
+      return button ? { click: button, gap: 4000 } : null;
+    },
     datanodes: twoStep,
     filekeeper: twoStep,
   };
   // How long to look for a button before asking for help.
-  const PATIENCE = { datanodes: 45000, filekeeper: 90000, gofile: 30000 }[site] || 12000;
+  const PATIENCE = { datanodes: 45000, filekeeper: 90000, gofile: 30000, wetransfer: 30000, mega: 60000 }[site] || 12000;
 
   const status = performance.getEntriesByType('navigation')[0]?.responseStatus || 200;
   if (status === 404 || status === 410) return send('page-dead', { reason: 'File not found' });
   if (status === 429 || status >= 500) return send('page-retry', { reason: `Site returned ${status}` });
 
   const started = Date.now();
-  let clicks = 0, nextClick = 0, captchaSince = 0, asked = false, busy = false;
+  let clicks = 0, nextClick = 0, captchaSince = 0, savedSince = 0, asked = false, busy = false;
   const ask = reason => { if (!asked) { asked = true; send('page-attention', { reason }); } };
   const stop = (type, extra) => { clearInterval(timer); return send(type, extra); };
 
@@ -155,6 +183,18 @@
     if (next.retry) return stop('page-retry', { reason: next.retry });
     if (next.limit) return stop('page-limit', { seconds: next.limit });
     if (next.folder) return stop('page-folder', { files: next.folder, title: next.title });
+    if (next.saved !== undefined) {
+      // A smaller file turns into a normal Chrome download here, which ends this script's work.
+      savedSince ||= now;
+      if (now - savedSince > 10000) stop('page-saved', { name: next.saved });
+      return;
+    }
+    if (next.progress !== undefined) {
+      nextClick = now + 1500;
+      const go = await send('page-progress', { part: next.progress, name: next.name });
+      if (go && !go.work) clearInterval(timer);
+      return;
+    }
     if (next.ask) { nextClick = now + 3000; return ask(next.ask); }
     if (clicks >= MAX_CLICKS) return ask('Press Download on the page');
     clicks++;

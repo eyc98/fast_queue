@@ -26,8 +26,8 @@ function count() {
 $('input').addEventListener('input', count);
 count();
 
-const settings = () => send({ type: 'settings', limit: $('limit').value, folder: $('folder').value });
-$('limit').onchange = $('folder').onchange = settings;
+const settings = () => send({ type: 'settings', limit: $('limit').value, folder: $('folder').value, awake: $('awake').checked, notify: $('notify').checked });
+$('limit').onchange = $('folder').onchange = $('awake').onchange = $('notify').onchange = settings;
 $('add').onclick = async () => {
   await settings();
   const r = await send({ type: 'add', links: parseLinks($('input').value), name: $('name').value });
@@ -85,6 +85,10 @@ async function render() {
   $('pause').hidden = !n('queued') && !n('opening');
   $('retry').hidden = !n('failed');
   $('clear').hidden = !n('done');
+  $('awake').checked = !!state.awake;
+  $('awakenote').hidden = !state.awake;
+  const until = new Date(state.awakeUntil || 0).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  $('awakenote').textContent = `Your computer stays awake while there are files left, until ${until} at the latest. Keep it plugged in, with the lid open and Chrome running. The screen can turn off. A file that needs you is set aside so the rest can carry on.`;
   const help = jobs.find(j => j.attention);
   $('help').hidden = !help;
   if (help) $('helptext').textContent = `${help.name || help.id}: ${help.note}`;
@@ -288,6 +292,8 @@ chrome.storage.local.get(['state', 'history', 'backup']).then(r => {
   backup = r.backup || backup;
   $('limit').value = state.limit || 3;
   $('folder').value = state.folder || '';
+  $('awake').checked = !!state.awake;
+  $('notify').checked = state.notify !== false;
   render(); renderHistory(); renderBackup(); work();
 });
 setInterval(() => { if (state.jobs.some(j => j.status === 'downloading')) render(); }, 1000);

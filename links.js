@@ -12,6 +12,8 @@ const subdomain = (u, host) => u.hostname.endsWith('.' + host) && u.hostname !==
 
 // parse(url): the file a link points to, or null.
 // isFile(url): true when the address is the file itself rather than a page.
+// also: other hosts with the same links. stay: the page itself delivers the file,
+// so the helper tab must not leave it until the download is finished.
 const SITES = {
   fuckingfast: {
     label: 'FuckingFast', host: 'fuckingfast.co',
@@ -51,6 +53,27 @@ const SITES = {
     },
     isFile: u => subdomain(u, 'gofile.io') && u.pathname.startsWith('/download/'),
   },
+  wetransfer: {
+    label: 'WeTransfer', host: 'wetransfer.com', also: ['we.tl'], stay: true,
+    parse(u) {
+      if (u.hostname === 'we.tl') return /^t-[A-Za-z0-9]+$/.test(part(u, 0)) ? { id: part(u, 0), name: '', url: `https://we.tl/${part(u, 0)}` } : null;
+      return /^(downloads|previews)$/.test(part(u, 0)) && /^[a-f0-9]{20,}$/i.test(part(u, 1)) && part(u, 2) ? { id: part(u, 1), name: '', url: u.origin + u.pathname } : null;
+    },
+    isFile: u => u.pathname.startsWith('/download/'),
+  },
+  mega: {
+    label: 'MEGA', host: 'mega.nz', also: ['mega.co.nz'], stay: true,
+    // The part after # is the key that unlocks the file, so it has to be kept.
+    parse(u) {
+      const old = u.hash.match(/^#(F?)!([\w-]{8})(?:!([\w-]+))?/);
+      if (old) return { id: `${old[1] ? 'folder-' : ''}${old[2]}`, name: '', url: `https://mega.nz/${old[1] ? 'folder' : 'file'}/${old[2]}${old[3] ? `#${old[3]}` : ''}` };
+      const [kind, id] = [part(u, 0), part(u, 1)];
+      if (!/^(file|folder)$/.test(kind) || !/^[\w-]{8}$/.test(id)) return null;
+      const inside = u.hash.split('/').slice(1).join('-');
+      return { id: kind === 'file' ? id : `folder-${id}${inside && `-${inside}`}`, name: '', url: `https://mega.nz/${kind}/${id}${u.hash}` };
+    },
+    isFile: () => false, // MEGA hands Chrome a blob: address, which is recognised by its origin
+  },
   datanodes: { label: 'DataNodes', host: 'datanodes.to', parse: twelve, isFile: u => subdomain(u, 'datanodes.to') },
   filekeeper: { label: 'FileKeeper', host: 'filekeeper.net', parse: twelve, isFile: u => subdomain(u, 'filekeeper.net') },
 };
@@ -60,13 +83,13 @@ const parseUrl = s => { try { return new URL(String(s).replace(/^blob:/, '')); }
 function siteOf(s) {
   const u = parseUrl(s);
   if (!u || !/^https?:$/.test(u.protocol)) return null;
-  return Object.keys(SITES).find(k => u.hostname === SITES[k].host || u.hostname.endsWith('.' + SITES[k].host)) || null;
+  return Object.keys(SITES).find(k => [SITES[k].host, ...(SITES[k].also || [])].some(h => u.hostname === h || u.hostname.endsWith('.' + h))) || null;
 }
 const isFileUrl = s => { const k = siteOf(s); return !!k && SITES[k].isFile(parseUrl(s)); };
 
 function parseLinks(text) {
   const out = new Map();
-  const hosts = Object.values(SITES).map(s => s.host.replace('.', '\\.')).join('|');
+  const hosts = Object.values(SITES).flatMap(s => [s.host, ...(s.also || [])]).map(h => h.replaceAll('.', '\\.')).join('|');
   const re = new RegExp(`(?:https?://|(?<![\\w.@/-]))((?:[a-z0-9-]+\\.)*(?:${hosts})/[^\\s"'<>]+)`, 'gi');
   for (const m of text.matchAll(re)) {
     const url = parseUrl('https://' + m[1].replace(/[.,;!?]+$/, ''));

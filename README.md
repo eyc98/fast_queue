@@ -12,6 +12,8 @@ Only download files you have the right to. Not affiliated with any of the sites 
 | MediaFire | Files | Folder links are not supported |
 | Pixeldrain | Files and lists | Each file in a list becomes its own entry |
 | Gofile | Folders | Each file becomes its own entry. Subfolders are skipped |
+| WeTransfer | Transfers, including `we.tl` links | You accept WeTransfer's terms yourself the first time. Several files arrive as one zip |
+| MEGA | Files | Files over about 960 MB need you to press Download and choose where to save. For folders, you choose what to download on the page |
 | DataNodes | Files | Has a short wait and a robot check |
 | FileKeeper | Files | Has a short wait and sometimes a robot check |
 
@@ -37,11 +39,24 @@ Keep the folder where it is, because Chrome runs the extension from there.
 
 A small helper window opens to load each page. Leave it open while the queue is running. If you close it while a page is loading, the queue pauses.
 
+WeTransfer and MEGA deliver files through their own page, so the helper window stays on one file until it is finished. They run one at a time, after your other links.
+
 - **Pause queue** stops new downloads from starting. Files already downloading will finish.
 - **Remove** takes a file off the list, and cancels it if it is downloading.
 - **Retry failed** puts failed files back in the queue.
 
 The list is saved, so it is still there after you restart Chrome.
+
+## Running overnight
+
+Tick **Run overnight** on the Queue tab to leave a long list running.
+
+- Your computer stays awake while files are left, for up to 12 hours. The screen can turn off.
+- Keep it plugged in, with the lid open and Chrome running. Closing the lid usually puts a laptop to sleep anyway.
+- If a site's free limit runs out, its files wait and try again. Fast Queue does not get around limits.
+- If a file needs you, such as for a robot check, it is set aside after 5 minutes so the rest can carry on. Press **Retry** on it when you are back.
+
+With **Notify me** ticked, you get a notification when your downloads finish, when one needs you and when a site's limit is reached. If none appear, check that notifications for Chrome are allowed on your computer and that Do Not Disturb is off.
 
 ## History
 
@@ -60,6 +75,7 @@ The **Backup** tab copies your downloads to Google Drive, OneDrive or iCloud Dri
 - "Copied" means the file is in your cloud folder. Check the cloud app to see that it has finished uploading.
 - The original stays in Downloads, so each file uses space twice unless your cloud app frees it up.
 - Existing files are never overwritten.
+- Large MEGA files can't be backed up this way, because MEGA saves them itself. Save those straight into your cloud folder instead.
 - If Chrome asks about folder access, choose **Allow on every visit** to stop it asking again.
 
 ## If something goes wrong
@@ -83,14 +99,16 @@ Chrome does not update extensions installed this way. To get a new version:
 
 | Permission | Why it is needed |
 | --- | --- |
-| Access to the six supported sites | Find and press the Download button |
+| Access to the supported sites | Find and press the Download button |
 | `downloads` | Track, resume, cancel and name downloads |
 | `storage` | Save your list and settings |
 | `webNavigation` | Spot ad tabs and pages that fail to load |
 | `contentSettings` | Let the supported sites download several files without asking, and open tabs only while the queue is using them |
 | `alarms` | Check regularly for stuck downloads |
+| `power` | Keep the computer awake while **Run overnight** is on |
+| `notifications` | Tell you when downloads finish or need you |
 
-Your list, history and settings stay in your browser. Folder access for backup is only what you choose, and you can turn it off at any time. The extension has no analytics and does not send your data to the developers.
+Your list, history and settings stay in your browser. That includes your links, and a MEGA link contains the key to its file. Folder access for backup is only what you choose, and you can turn it off at any time. The extension has no analytics and does not send your data to the developers.
 
 ## Files
 

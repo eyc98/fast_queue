@@ -1,6 +1,6 @@
 importScripts('links.js');
 
-const DEFAULTS = { jobs: [], cooldown: {}, paused: true, limit: 3, folder: '', current: null, workerTab: null, workerWindow: null };
+const DEFAULTS = { jobs: [], cooldown: {}, paused: true, limit: 3, folder: '', awake: false, awakeUntil: 0, notify: true, tally: null, current: null, workerTab: null, workerWindow: null };
 const MAX_TRIES = 5;
 const MAX_HISTORY = 1000;
 let S = null, H = null; // the queue, and the history (newest first)
@@ -22,7 +22,7 @@ const ready = (async () => {
   }
 })();
 
-const save = () => { badge(); return chrome.storage.local.set({ state: S }); };
+const save = () => { badge(); overnight(); return chrome.storage.local.set({ state: S }); };
 const job = id => S.jobs.find(j => j.id === id);
 // Addresses the helper tab opened, so a file on an unfamiliar server is still recognised.
 const opened = new Set(), ads = new Set();
@@ -40,6 +40,46 @@ function badge() {
   chrome.action.setBadgeText({ text: help ? '!' : left ? String(left) : '' });
   chrome.action.setBadgeBackgroundColor({ color: help ? '#b45309' : '#1f6f54' });
 }
+
+// ---- running overnight, and notifications ----
+const AWAKE_HOURS = 12, SET_ASIDE_MS = 5 * 60000;
+const clock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+function notify(id, title, message) {
+  if (!S.notify) return;
+  // Stays on screen until dismissed, so it is still there in the morning.
+  chrome.notifications.create(id, { type: 'basic', iconUrl: 'icons/128.png', title, message, requireInteraction: S.awake })
+    .catch(e => console.warn('Fast Queue notification:', e));
+}
+// Runs on every save: keeps the computer awake while there is work, and says when there is none.
+function overnight() {
+  const cur = S.current && job(S.current);
+  const waiting = S.jobs.some(j => j.status === 'queued');
+  const active = S.jobs.some(j => j.status === 'downloading' && !j.held);
+  const stuck = !!cur?.attention && !waiting; // only the person can move this on
+  if (S.awake && Date.now() > S.awakeUntil) {
+    S.awake = false;
+    if (waiting || active || cur) notify('awake', 'Your computer can sleep again', `Fast Queue kept it awake for ${AWAKE_HOURS} hours. Your list is not finished yet.`);
+  }
+  if (S.awake && !S.paused && (active || ((waiting || cur) && !stuck))) chrome.power.requestKeepAwake('system'); // the screen may still turn off
+  else chrome.power.releaseKeepAwake();
+
+  if (waiting || active || cur) { S.tally ||= { done: 0, failed: 0, limits: [] }; return; }
+  const t = S.tally, held = S.jobs.filter(j => j.held).length;
+  S.tally = null;
+  if (!t || !(t.done || t.failed || held)) return;
+  notify('finished', 'Your downloads are finished', [`${count(t.done, 'file')} downloaded`, t.failed && `${t.failed} not downloaded`, held && `${held} waiting for you to keep or discard`].filter(Boolean).join(', ') + '.');
+}
+const startAwake = () => { if (S.awake) S.awakeUntil = Date.now() + AWAKE_HOURS * 3600000; };
+async function openQueue() {
+  const url = chrome.runtime.getURL('queue.html');
+  const [open] = await chrome.runtime.getContexts({ contextTypes: ['TAB'], documentUrls: [url, ...['queue', 'history', 'backup'].map(t => `${url}#${t}`)] });
+  if (open) {
+    await chrome.tabs.update(open.tabId, { active: true });
+    await chrome.windows.update(open.windowId, { focused: true });
+  } else await chrome.tabs.create({ url });
+}
+chrome.notifications.onClicked.addListener(id => { chrome.notifications.clear(id); openQueue(); });
 
 // ---- history ----
 // Everything added together is one entry: { id, name, auto, at, total, files, dir }.
@@ -86,13 +126,17 @@ async function pump() {
 
 async function step() {
   if (S.current) return;
+  // Leaving these pages would cut the file off.
+  if (S.jobs.some(j => j.status === 'downloading' && SITES[j.site].stay)) return;
   const queued = S.jobs.filter(j => j.status === 'queued');
   if (!queued.length) return closeWorker();
-  const next = queued.find(j => !(S.cooldown[j.site] > Date.now()));
+  // Files that tie up the helper tab go after the others, so those can download alongside.
+  const open = queued.filter(j => !(S.cooldown[j.site] > Date.now()));
+  const next = open.find(j => !SITES[j.site].stay) || open[0];
   const active = S.jobs.filter(j => j.status === 'downloading' && !j.held).length;
   if (!next || S.paused || active >= S.limit) return parkWorker();
   S.current = next.id;
-  Object.assign(next, { status: 'opening', note: '', attention: false, since: Date.now(), asked: false });
+  Object.assign(next, { status: 'opening', note: '', attention: false, since: Date.now(), asked: false, helpSince: 0 });
   await save();
   await openWorker(next.url);
 }
@@ -135,6 +179,7 @@ async function closeWorker() {
 
 function finish(j, status, note = '') {
   Object.assign(j, { status, note, attention: false, held: false });
+  if (S.tally && (status === 'done' || status === 'failed')) S.tally[status]++;
   if (S.current === j.id) S.current = null;
 }
 async function retry(j, reason) {
@@ -153,8 +198,13 @@ async function limited(j, seconds) {
   const wait = Math.min(6 * 3600, Math.max(60, Number(seconds) || 900));
   const until = Date.now() + wait * 1000;
   S.cooldown[j.site] = until;
-  const time = new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  finish(j, 'queued', `${SITES[j.site].label} limit reached. Trying again at ${time}`);
+  const text = `${SITES[j.site].label} limit reached. Trying again at ${clock(until)}`;
+  finish(j, 'queued', text);
+  // Once per site per run, or an hourly retry would send one all night.
+  if (S.tally && !S.tally.limits.includes(j.site)) {
+    S.tally.limits.push(j.site);
+    notify(`limit-${j.site}`, `${SITES[j.site].label} limit reached`, `Trying again at ${clock(until)}, and after that until it works. Your other sites carry on.`);
+  }
   await save();
   pump();
 }
@@ -175,9 +225,10 @@ async function expand(j, files, title) {
   pump();
 }
 async function attention(j, reason) {
-  Object.assign(j, { attention: true, note: reason });
+  Object.assign(j, { attention: true, note: reason, helpSince: j.helpSince || Date.now() });
   if (!j.asked) {
     j.asked = true;
+    notify('help', 'A download needs you', `${j.name || SITES[j.site].label}: ${reason}`);
     if (S.workerWindow !== null) chrome.windows.update(S.workerWindow, { focused: true }).catch(() => {});
   }
   await save();
@@ -245,6 +296,7 @@ chrome.tabs.onRemoved.addListener(async id => {
 // so the file is flagged and stops counting towards the limit.
 const HELD = new Set(['file', 'url', 'content', 'uncommon', 'host', 'unwanted']);
 function flagHeld(j, danger) {
+  if (HELD.has(danger) && !j.held) notify('help', 'Keep this file?', `Chrome is asking about ${j.name || 'a download'}. Only keep files you trust.`);
   j.held = HELD.has(danger);
   j.note = j.held ? 'Chrome is asking whether to keep this file. Open your downloads (Ctrl+J)' : '';
 }
@@ -309,6 +361,10 @@ async function reconcile(restarted) {
   }
   const cur = S.current && job(S.current);
   if (cur && !cur.attention && Date.now() - cur.since > 120000) await attention(cur, 'Taking a while. Check the page');
+  // Overnight, one file that needs the person must not hold up the rest.
+  if (S.awake && cur?.attention && Date.now() - cur.helpSince > SET_ASIDE_MS && S.jobs.some(j => j.status === 'queued' && !(S.cooldown[j.site] > Date.now()))) {
+    finish(cur, 'failed', `Needs you: ${cur.note}`);
+  }
   await save();
   pump();
 }
@@ -337,6 +393,17 @@ async function handle(m, sender) {
     if (work && m.type === 'page-retry') await retry(j, m.reason);
     if (work && m.type === 'page-dead') { finish(j, 'failed', m.reason); await save(); pump(); }
     if (work && m.type === 'page-open' && siteOf(m.url) === j.site && isFileUrl(m.url)) await chrome.tabs.update(S.workerTab, { url: m.url });
+    if (work && m.type === 'page-progress') {
+      Object.assign(j, { attention: false, since: Date.now(), note: m.part ? `Preparing the file: ${Math.round(m.part)}%` : 'Preparing the file' });
+      if (m.name && !j.name) j.name = String(m.name).slice(0, 255);
+      await save();
+    }
+    if (work && m.type === 'page-saved') {
+      if (m.name) j.name = String(m.name).slice(0, 255);
+      j.downloadId = null;
+      await completed(j);
+      await save(); pump();
+    }
     if (work && m.type === 'page-limit') await limited(j, m.seconds);
     if (work && m.type === 'page-folder') await expand(j, m.files, m.title);
     return { work, pick: work ? j.pick : undefined };
@@ -354,19 +421,23 @@ async function handle(m, sender) {
         await saveHistory();
       }
       S.paused = false;
+      startAwake();
       await save(); pump();
       return { added: fresh.length, skipped: m.links.length - fresh.length };
     }
     case 'settings':
       S.limit = Math.min(10, Math.max(1, Number(m.limit) || 3));
       S.folder = cleanFolder(m.folder || '');
+      S.notify = m.notify !== false;
+      if (!!m.awake !== S.awake) { S.awake = !!m.awake; startAwake(); }
       break;
-    case 'pause': S.paused = !S.paused; break;
+    case 'pause': S.paused = !S.paused; startAwake(); break;
     case 'show': if (S.workerWindow !== null) await chrome.windows.update(S.workerWindow, { focused: true }).catch(() => {}); break;
     case 'retry':
       for (const x of j ? [j] : S.jobs.filter(x => x.status === 'failed')) Object.assign(x, { status: 'queued', note: '', tries: 0, downloadId: null });
       S.cooldown = {};
       S.paused = false;
+      startAwake();
       break;
     case 'remove':
       if (!j) break;
@@ -416,11 +487,4 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   return true;
 });
 
-chrome.action.onClicked.addListener(async () => {
-  const url = chrome.runtime.getURL('queue.html');
-  const [open] = await chrome.runtime.getContexts({ contextTypes: ['TAB'], documentUrls: [url] });
-  if (open) {
-    await chrome.tabs.update(open.tabId, { active: true });
-    await chrome.windows.update(open.windowId, { focused: true });
-  } else chrome.tabs.create({ url });
-});
+chrome.action.onClicked.addListener(openQueue);

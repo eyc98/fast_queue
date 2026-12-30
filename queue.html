@@ -34,6 +34,7 @@ button:disabled{opacity:.45;cursor:default}
 .acts{grid-column:2;grid-row:1/3;display:flex;gap:6px}.acts button{padding:3px 10px;font-size:13px}
 progress{grid-column:1/-1;width:100%;height:5px;accent-color:var(--go)}
 #sum{font-weight:600}
+.checks input,#auto{margin:0 8px 0 0}#awakenote{margin:6px 0 0;max-width:66ch}
 [role=tablist]{display:flex;gap:4px;margin:16px 0 20px;border-bottom:1px solid var(--line)}
 [role=tab]{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--dim);margin-bottom:-1px}
 [role=tab][aria-selected=true]{border-bottom-color:var(--go);color:var(--ink);font-weight:600}
@@ -71,6 +72,11 @@ h2{font-size:17px;margin:26px 0 4px}p.dim{color:var(--dim);margin:0 0 4px;max-wi
     <label>Subfolder in Downloads<input id="folder" placeholder="optional"></label>
     <button class="go push" id="add">Download all</button>
   </div>
+  <div class="row checks">
+    <label><input type="checkbox" id="awake">Run overnight</label>
+    <label><input type="checkbox" id="notify">Notify me</label>
+  </div>
+  <p id="awakenote" class="meta" role="status" hidden></p>
   <p id="msg" role="status"></p>
   <div id="help" hidden><span id="helptext"></span><button id="show">Show page</button></div>
   <section id="queue" hidden>
@@ -97,7 +103,7 @@ h2{font-size:17px;margin:26px 0 4px}p.dim{color:var(--dim);margin:0 0 4px;max-wi
     <p class="dim">Choose or create a folder inside your cloud drive, such as "Fast Queue backup".</p>
     <ul class="cards" id="dests"></ul>
     <h2>3. When</h2>
-    <label><input type="checkbox" id="auto" style="margin:0 8px 0 0">Back up new downloads automatically</label>
+    <label><input type="checkbox" id="auto">Back up new downloads automatically</label>
     <p class="dim">You can also press Back up on anything in History.</p>
     <p id="backupmsg" class="meta" role="status"></p>
   </div>
