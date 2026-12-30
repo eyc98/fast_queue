@@ -1,6 +1,6 @@
 # Fast Queue
 
-A Chrome extension that downloads a list of file-sharing links one after another. Paste your links, click **Download all**, and it opens each page, presses the Download button and closes the ad tabs that pop up.
+A Chrome extension that downloads a list of file-sharing links one after another. Paste your links, click **Download**, and it opens each page, presses the Download button and closes the ad tabs that pop up.
 
 Only download files you have the right to. Not affiliated with any of the sites below.
 
@@ -33,15 +33,18 @@ Keep the folder where it is, because Chrome runs the extension from there.
 
 1. Click the Fast Queue icon in the Chrome toolbar.
 2. Paste your links. Any other text around them is ignored.
-3. Optional: change how many files download at once (1 to 10, default 3), or enter a subfolder of Downloads to save them in.
-4. Optional: give the links one name, such as "Wedding video". They are kept together under it in History.
-5. Click **Download all**.
+3. Optional: give them one name, such as "Wedding video".
+4. Click **Download**.
+
+Links you add together are shown as one download, with a bar that has a segment for each file: green is done, amber needs you and red failed. Click its name to fold the files away.
+
+In **Settings** you can change how many files download at once (1 to 10, default 3) and the folder inside Downloads they are saved in.
 
 A small helper window opens to load each page. Leave it open while the queue is running. If you close it while a page is loading, the queue pauses.
 
 WeTransfer and MEGA deliver files through their own page, so the helper window stays on one file until it is finished. They run one at a time, after your other links.
 
-- **Pause queue** stops new downloads from starting. Files already downloading will finish.
+- **Pause** stops new downloads from starting. Files already downloading will finish.
 - **Remove** takes a file off the list, and cancels it if it is downloading.
 - **Retry failed** puts failed files back in the queue.
 
@@ -51,18 +54,18 @@ The list is saved, so it is still there after you restart Chrome.
 
 A small window opens in front of the others and says what is needed, such as a robot check or a password. Press **Show page** to deal with it, or **Skip this file** to move on.
 
-For WeTransfer's terms, you can press **Accept and continue** there. If you tick **I agree to WeTransfer's terms** on the Queue tab, Fast Queue waits 60 seconds for you and then accepts them for you. It is off until you turn it on, so read the terms first. Robot checks, passwords and Chrome's questions about risky files are never answered for you.
+For WeTransfer's terms, you can press **Accept and continue** there. If you tick **Accept WeTransfer's terms for me** in Settings, Fast Queue waits 60 seconds for you and then accepts them for you. It is off until you turn it on, so read the terms first. Robot checks, passwords and Chrome's questions about risky files are never answered for you.
 
 ## Running overnight
 
-Tick **Run overnight** on the Queue tab to leave a long list running.
+Add your links, then tick **Run overnight** above the list to leave a long list running.
 
 - Your computer stays awake while files are left, for up to 12 hours. The screen can turn off.
 - Keep it plugged in, with the lid open and Chrome running. Closing the lid usually puts a laptop to sleep anyway.
 - If a site's free limit runs out, its files wait and try again. Fast Queue does not get around limits.
 - If a file needs you, such as for a robot check, it is set aside after 5 minutes so the rest can carry on. Press **Retry** on it when you are back.
 
-With **Notify me** ticked, you get a notification when your downloads finish, when one needs you and when a site's limit is reached. If none appear, check that notifications for Chrome are allowed on your computer and that Do Not Disturb is off.
+With **Notify me** ticked in Settings, you get a notification when your downloads finish, when one needs you and when a site's limit is reached. If none appear, check that notifications for Chrome are allowed on your computer and that Do Not Disturb is off.
 
 ## History
 
@@ -126,4 +129,5 @@ Your list, history and settings stay in your browser. That includes your links, 
 | `links.js` | Lists the supported sites and finds their links in pasted text |
 | `backup.js` | Copies files into your cloud folders |
 | `queue.html`, `queue.js` | The Fast Queue page |
+| `style.css`, `queue.css` | How it looks |
 | `ask.html`, `ask.js` | The window that opens when a file needs you |
