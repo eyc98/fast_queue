@@ -79,7 +79,7 @@
         const list = await api(`list/${id}`);
         if (!list.files) return { dead: 'List not found' };
         if (!list.files.length) return { dead: 'This list is empty' };
-        return { folder: list.files.map(f => ({ id: f.id, name: f.name, url: `https://pixeldrain.com/u/${f.id}` })) };
+        return { title: list.title, folder: list.files.map(f => ({ id: f.id, name: f.name, url: `https://pixeldrain.com/u/${f.id}` })) };
       }
       const info = await api(`file/${id}/info`);
       if (info.status === 404) return { dead: 'File not found' };
@@ -109,7 +109,7 @@
       });
       if (!files.length) return null;
       const pick = hello.pick;
-      if (!pick && files.length > 1) return { folder: files.map((f, index) => ({ id: `${location.pathname.split('/')[2]}/${index}`, name: f.name, url: location.href, pick: { name: f.name, index } })) };
+      if (!pick && files.length > 1) return { title: document.title.replace(/\s*·\s*Gofile$/i, ''), folder: files.map((f, index) => ({ id: `${location.pathname.split('/')[2]}/${index}`, name: f.name, url: location.href, pick: { name: f.name, index } })) };
       const file = pick ? files.find(f => pick.name && f.name === pick.name) || (!pick.name && files[pick.index]) : files[0];
       if (!file) return { dead: 'File is no longer in the folder' };
       return ready(file.button) ? { click: file.button, gap: 15000 } : null;
@@ -154,7 +154,7 @@
     if (next.dead) return stop('page-dead', { reason: next.dead });
     if (next.retry) return stop('page-retry', { reason: next.retry });
     if (next.limit) return stop('page-limit', { seconds: next.limit });
-    if (next.folder) return stop('page-folder', { files: next.folder });
+    if (next.folder) return stop('page-folder', { files: next.folder, title: next.title });
     if (next.ask) { nextClick = now + 3000; return ask(next.ask); }
     if (clicks >= MAX_CLICKS) return ask('Press Download on the page');
     clicks++;

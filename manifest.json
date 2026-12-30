@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Fast Queue",
-  "version": "2.0.0",
-  "description": "Paste a list of file-sharing links and download them one after another, with ad tabs closed for you.",
+  "version": "2.1.0",
+  "description": "Paste a list of file-sharing links, download them one after another, and keep a history of what you got.",
   "minimum_chrome_version": "116",
   "permissions": [
     "downloads",

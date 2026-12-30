@@ -32,7 +32,8 @@ Keep the folder where it is, because Chrome runs the extension from there.
 1. Click the Fast Queue icon in the Chrome toolbar.
 2. Paste your links. Any other text around them is ignored.
 3. Optional: change how many files download at once (1 to 10, default 3), or enter a subfolder of Downloads to save them in.
-4. Click **Download all**.
+4. Optional: give the links one name, such as "Wedding video". They are kept together under it in History.
+5. Click **Download all**.
 
 A small helper window opens to load each page. Leave it open while the queue is running. If you close it while a page is loading, the queue pauses.
 
@@ -41,6 +42,25 @@ A small helper window opens to load each page. Leave it open while the queue is 
 - **Retry failed** puts failed files back in the queue.
 
 The list is saved, so it is still there after you restart Chrome.
+
+## History
+
+The **History** tab lists what you have downloaded. Links you add together are one entry, however many files they are. You can search, rename an entry, open a file's folder, download it all again, or remove it. Removing an entry or clearing the history never deletes your files.
+
+## Backup
+
+The **Backup** tab copies your downloads to Google Drive, OneDrive or iCloud Drive. Fast Queue does not sign in to them. It copies files into a folder that the cloud app already syncs on your computer, and that app does the uploading.
+
+1. Install the cloud app and sign in: Google Drive for desktop, OneDrive, or iCloud (built in on a Mac, or iCloud for Windows).
+2. On the **Backup** tab, choose the folder your downloads are saved in. It must be a subfolder of Downloads, because Chrome does not share the main Downloads folder.
+3. Choose a folder inside each cloud drive you want to use.
+4. Turn on **Back up new downloads automatically**, or press **Back up** on an entry in History.
+
+- Keep the Fast Queue page open while it copies. Anything left waits until you open it again.
+- "Copied" means the file is in your cloud folder. Check the cloud app to see that it has finished uploading.
+- The original stays in Downloads, so each file uses space twice unless your cloud app frees it up.
+- Existing files are never overwritten.
+- If Chrome asks about folder access, choose **Allow on every visit** to stop it asking again.
 
 ## If something goes wrong
 
@@ -70,7 +90,7 @@ Chrome does not update extensions installed this way. To get a new version:
 | `contentSettings` | Let the supported sites download several files without asking, and open tabs only while the queue is using them |
 | `alarms` | Check regularly for stuck downloads |
 
-Your list and settings stay in your browser. The extension has no analytics and does not send your data to the developers.
+Your list, history and settings stay in your browser. Folder access for backup is only what you choose, and you can turn it off at any time. The extension has no analytics and does not send your data to the developers.
 
 ## Files
 
@@ -80,4 +100,5 @@ Your list and settings stay in your browser. The extension has no analytics and 
 | `background.js` | Runs the queue, tracks downloads and closes ad tabs |
 | `page.js` | Presses the Download button on each page |
 | `links.js` | Lists the supported sites and finds their links in pasted text |
+| `backup.js` | Copies files into your cloud folders |
 | `queue.html`, `queue.js` | The Fast Queue page |

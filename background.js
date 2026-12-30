@@ -2,13 +2,23 @@ importScripts('links.js');
 
 const DEFAULTS = { jobs: [], cooldown: {}, paused: true, limit: 3, folder: '', current: null, workerTab: null, workerWindow: null };
 const MAX_TRIES = 5;
-let S = null;
+const MAX_HISTORY = 1000;
+let S = null, H = null; // the queue, and the history (newest first)
 const ready = (async () => {
   S = { ...DEFAULTS, ...(await chrome.storage.local.get('state')).state };
   // Lists saved by version 1 only had one site.
   for (const j of S.jobs.filter(x => !x.site)) {
     if (S.current === j.id) S.current = `fuckingfast:${j.id}`;
     Object.assign(j, { site: 'fuckingfast', id: `fuckingfast:${j.id}` });
+  }
+  H = (await chrome.storage.local.get('history')).history || [];
+  // Lists from before there was a history.
+  const loose = S.jobs.filter(j => !H.some(b => b.id === j.batch));
+  if (loose.length) {
+    const b = newBatch('', loose.length);
+    for (const j of loose) j.batch = b.id;
+    for (const j of loose.filter(x => x.status === 'done')) await record(j);
+    await chrome.storage.local.set({ state: S, history: H });
   }
 })();
 
@@ -29,6 +39,39 @@ function badge() {
   const help = S.jobs.some(j => j.attention || j.held);
   chrome.action.setBadgeText({ text: help ? '!' : left ? String(left) : '' });
   chrome.action.setBadgeBackgroundColor({ color: help ? '#b45309' : '#1f6f54' });
+}
+
+// ---- history ----
+// Everything added together is one entry: { id, name, auto, at, total, files, dir }.
+const saveHistory = () => chrome.storage.local.set({ history: H });
+const batchOf = j => H.find(b => b.id === j.batch);
+function newBatch(name, total) {
+  const b = { id: crypto.randomUUID(), name: String(name || '').trim().slice(0, 120), auto: '', at: Date.now(), total, files: [] };
+  H.unshift(b);
+  if (H.length > MAX_HISTORY) H = H.filter((x, i) => i < MAX_HISTORY || S.jobs.some(j => j.batch === x.id));
+  return b;
+}
+async function record(j) {
+  const b = batchOf(j);
+  if (!b || b.files.some(f => f.id === j.id)) return;
+  const f = { id: j.id, site: j.site, url: j.url, pick: j.pick, name: j.name, at: Date.now(), size: 0, path: '', downloadId: j.downloadId ?? null, want: [], backup: {} };
+  b.files.push(f);
+  const [d] = f.downloadId === null ? [] : await chrome.downloads.search({ id: f.downloadId });
+  if (d) Object.assign(f, { name: d.filename.split(/[\\/]/).pop() || f.name, size: Math.max(d.fileSize, d.bytesReceived, 0), path: d.filename });
+  const { backup } = await chrome.storage.local.get('backup');
+  if (d && backup?.auto) f.want = Object.keys(backup.dests || {});
+}
+async function completed(j) {
+  finish(j, 'done');
+  await record(j);
+  await saveHistory();
+}
+// A file taken off the list no longer counts towards its entry.
+function forget(j) {
+  const b = batchOf(j);
+  if (!b || b.files.some(f => f.id === j.id)) return;
+  b.total = Math.max(b.files.length, b.total - 1);
+  if (!b.total) H = H.filter(x => x !== b);
 }
 
 // ---- queue ----
@@ -116,11 +159,18 @@ async function limited(j, seconds) {
   pump();
 }
 // A link that turned out to hold several files becomes one entry per file.
-async function expand(j, files) {
-  const kids = files.slice(0, 500).map(f => ({ id: `${j.site}:${f.id}`, site: j.site, name: f.name || '', url: f.url, pick: f.pick, from: j.id, status: 'queued', note: '' }))
+async function expand(j, files, title) {
+  const kids = files.slice(0, 500).map(f => ({ id: `${j.site}:${f.id}`, site: j.site, name: f.name || '', url: f.url, pick: f.pick, from: j.id, batch: j.batch, status: 'queued', note: '' }))
     .filter((k, i, all) => siteOf(k.url) === j.site && !job(k.id) && all.findIndex(x => x.id === k.id) === i);
   S.jobs.splice(S.jobs.indexOf(j), 1, ...kids);
   S.current = null;
+  const b = batchOf(j);
+  if (b) {
+    if (b.total === 1) b.auto = String(title || '').trim().slice(0, 120);
+    b.total += kids.length - 1;
+    if (!b.total) H = H.filter(x => x !== b);
+    await saveHistory();
+  }
   await save();
   pump();
 }
@@ -223,7 +273,7 @@ chrome.downloads.onChanged.addListener(async c => {
   if (!j) return;
   if (c.filename?.current) j.name = c.filename.current.split(/[\\/]/).pop();
   if (c.danger) flagHeld(j, c.danger.current);
-  if (c.state?.current === 'complete') finish(j, 'done');
+  if (c.state?.current === 'complete') await completed(j);
   else if (c.state?.current === 'interrupted') await interrupted(j);
   else if (c.state?.current === 'in_progress') Object.assign(j, { status: 'downloading', note: '' });
   await save();
@@ -254,7 +304,7 @@ async function reconcile(restarted) {
   }
   for (const j of S.jobs.filter(x => x.status === 'downloading')) {
     const [d] = await chrome.downloads.search({ id: j.downloadId });
-    if (d?.state === 'complete') finish(j, 'done');
+    if (d?.state === 'complete') await completed(j);
     else if (!d || d.state === 'interrupted') await interrupted(j);
   }
   const cur = S.current && job(S.current);
@@ -288,15 +338,21 @@ async function handle(m, sender) {
     if (work && m.type === 'page-dead') { finish(j, 'failed', m.reason); await save(); pump(); }
     if (work && m.type === 'page-open' && siteOf(m.url) === j.site && isFileUrl(m.url)) await chrome.tabs.update(S.workerTab, { url: m.url });
     if (work && m.type === 'page-limit') await limited(j, m.seconds);
-    if (work && m.type === 'page-folder') await expand(j, m.files);
+    if (work && m.type === 'page-folder') await expand(j, m.files, m.title);
     return { work, pick: work ? j.pick : undefined };
   }
   if (sender.tab && !sender.url?.startsWith(chrome.runtime.getURL(''))) return;
   const j = m.id && job(m.id);
   switch (m.type) {
     case 'add': {
+      // "Download again" replaces finished entries instead of skipping them.
+      if (m.again) S.jobs = S.jobs.filter(j => !(['done', 'failed'].includes(j.status) && m.links.some(l => l.id === j.id)));
       const fresh = m.links.filter(l => !S.jobs.some(j => j.id === l.id || j.from === l.id));
-      S.jobs.push(...fresh.map(l => ({ ...l, status: 'queued', note: '' })));
+      if (fresh.length) {
+        const b = newBatch(m.name, fresh.length);
+        S.jobs.push(...fresh.map(l => ({ ...l, batch: b.id, status: 'queued', note: '' })));
+        await saveHistory();
+      }
       S.paused = false;
       await save(); pump();
       return { added: fresh.length, skipped: m.links.length - fresh.length };
@@ -317,7 +373,38 @@ async function handle(m, sender) {
       if (j.status === 'downloading') await chrome.downloads.cancel(j.downloadId).catch(() => {});
       if (S.current === j.id) S.current = null;
       S.jobs = S.jobs.filter(x => x !== j);
+      forget(j);
+      await saveHistory();
       break;
+    case 'history-rename': {
+      const b = H.find(x => x.id === m.batch);
+      if (b) b.name = String(m.name || '').trim().slice(0, 120);
+      await saveHistory();
+      break;
+    }
+    // Entries that are still downloading stay, so their files have somewhere to go.
+    case 'history-remove':
+      H = H.filter(b => (m.batch && b.id !== m.batch) || S.jobs.some(j => j.batch === b.id && !['done', 'failed'].includes(j.status)));
+      S.jobs = S.jobs.filter(j => H.some(b => b.id === j.batch));
+      await saveHistory();
+      break;
+    case 'backup-want': {
+      const { backup } = await chrome.storage.local.get('backup');
+      for (const f of H.find(b => b.id === m.batch)?.files || []) {
+        f.want = Object.keys(backup?.dests || {});
+        for (const k of f.want) if (f.backup[k]?.ok === false) delete f.backup[k];
+      }
+      await saveHistory();
+      break;
+    }
+    case 'backup-result': {
+      const b = H.find(x => x.id === m.batch), f = b?.files.find(x => x.id === m.file);
+      if (!f) break;
+      f.backup[m.dest] = { ok: m.ok, note: m.note || '', at: Date.now() };
+      if (m.dir) b.dir = m.dir;
+      await saveHistory();
+      break;
+    }
     case 'clear-done': S.jobs = S.jobs.filter(x => x.status !== 'done'); break;
   }
   await save();
